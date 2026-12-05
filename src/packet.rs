@@ -1,7 +1,40 @@
-//! Phân tích và dựng lại gói IPv4/IPv6 + TCP/UDP.
+//! Phân tích và dựng lại gói IPv4/IPv6 + TCP/UDP (hỗ trợ TCP MD5Sig, BadAck, Auto-TTL, lọc DNS nội bộ).
 
 pub const PROTO_TCP: u8 = 6;
 pub const PROTO_UDP: u8 = 17;
+
+pub const TCP_SYN: u8 = 0x02;
+pub const TCP_RST: u8 = 0x04;
+pub const TCP_PSH: u8 = 0x08;
+pub const TCP_ACK: u8 = 0x10;
+
+/// Tùy chọn TCP MD5 Signature (RFC 2385): Kind=19, Len=18, 16 byte chữ ký giả + 2 byte NOP = 20 byte.
+const TCP_OPT_MD5SIG: [u8; 20] = [
+    19, 18, 0x5a, 0x3c, 0x7e, 0x91, 0xb4, 0x2d, 0x88, 0xf0, 0x19, 0x63, 0xa7, 0x4e, 0xd2, 0x05, 0xc8, 0x31, 0x01, 0x01,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpKey {
+    V4([u8; 4]),
+    V6([u8; 16]),
+}
+
+impl IpKey {
+    /// Hàm băm nhanh (FNV-1a) để đánh chỉ mục bảng TTL kích thước cố định mà không cấp phát bộ nhớ.
+    #[inline]
+    pub fn fast_hash(&self) -> usize {
+        let bytes: &[u8] = match self {
+            IpKey::V4(b) => b,
+            IpKey::V6(b) => b,
+        };
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h as usize
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Parsed {
@@ -81,15 +114,51 @@ pub fn parse(p: &[u8]) -> Option<Parsed> {
 }
 
 impl Parsed {
+    #[inline]
     pub fn payload<'a>(&self, p: &'a [u8]) -> &'a [u8] {
         &p[self.payload_off..self.end]
     }
+    #[inline]
+    pub fn ip_ttl(&self, p: &[u8]) -> u8 {
+        if self.ipv6 { p[7] } else { p[8] }
+    }
+    #[inline]
+    pub fn src_ip(&self, p: &[u8]) -> IpKey {
+        if self.ipv6 {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&p[8..24]);
+            IpKey::V6(b)
+        } else {
+            IpKey::V4([p[12], p[13], p[14], p[15]])
+        }
+    }
+    #[inline]
+    pub fn dst_ip(&self, p: &[u8]) -> IpKey {
+        if self.ipv6 {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&p[24..40]);
+            IpKey::V6(b)
+        } else {
+            IpKey::V4([p[16], p[17], p[18], p[19]])
+        }
+    }
+    #[inline]
     pub fn tcp_seq(&self, p: &[u8]) -> u32 {
         be32(p, self.l4_off + 4)
     }
+    #[inline]
+    pub fn tcp_ack(&self, p: &[u8]) -> u32 {
+        be32(p, self.l4_off + 8)
+    }
+    #[inline]
+    pub fn tcp_flags(&self, p: &[u8]) -> u8 {
+        p[self.l4_off + 13]
+    }
+    #[inline]
     pub fn src_port(&self, p: &[u8]) -> u16 {
         be16(p, self.l4_off)
     }
+    #[inline]
     pub fn dst_port(&self, p: &[u8]) -> u16 {
         be16(p, self.l4_off + 2)
     }
@@ -110,6 +179,43 @@ pub fn write_tcp(out: &mut Vec<u8>, orig: &[u8], ps: &Parsed, payload: &[u8], se
         put16(out, 4, id);
     }
     put32(out, ps.l4_off + 4, seq);
+}
+
+/// Dựng gói TCP mồi (fake), hỗ trợ đổi `ack` và chèn tùy chọn TCP MD5 Signature (RFC 2385).
+pub fn write_tcp_fake(
+    out: &mut Vec<u8>,
+    orig: &[u8],
+    ps: &Parsed,
+    payload: &[u8],
+    seq: u32,
+    ack: u32,
+    add_md5sig: bool,
+    ip_id_add: u16,
+) {
+    if !add_md5sig {
+        write_tcp(out, orig, ps, payload, seq, ip_id_add);
+        put32(out, ps.l4_off + 8, ack);
+        return;
+    }
+    // Dùng đúng 20 byte TCP header gốc + 20 byte MD5Sig → header TCP luôn 40 byte (không bao giờ vượt 60 byte)
+    let base_end = ps.l4_off + 20;
+    out.clear();
+    out.reserve(base_end + TCP_OPT_MD5SIG.len() + payload.len());
+    out.extend_from_slice(&orig[..base_end]);
+    out.extend_from_slice(&TCP_OPT_MD5SIG);
+    out.extend_from_slice(payload);
+    // Cập nhật Data Offset = 10 (10 * 4 = 40 byte), giữ nguyên 4 bit thấp
+    out[ps.l4_off + 12] = (10u8 << 4) | (out[ps.l4_off + 12] & 0x0f);
+    let total = out.len();
+    if ps.ipv6 {
+        put16(out, 4, (total - 40) as u16);
+    } else {
+        put16(out, 2, total as u16);
+        let id = be16(out, 4).wrapping_add(ip_id_add);
+        put16(out, 4, id);
+    }
+    put32(out, ps.l4_off + 4, seq);
+    put32(out, ps.l4_off + 8, ack);
 }
 
 /// Dựng gói TCP mới từ header của gói gốc + payload mới + seq mới.
@@ -135,7 +241,7 @@ pub fn corrupt_tcp_checksum(pkt: &mut [u8], ps: &Parsed) {
 }
 
 pub fn clear_psh(pkt: &mut [u8], ps: &Parsed) {
-    pkt[ps.l4_off + 13] &= !0x08;
+    pkt[ps.l4_off + 13] &= !TCP_PSH;
 }
 
 /// Dựng gói UDP trả lời (đảo địa chỉ/cổng) vào buffer tái sử dụng `out` (0 cấp phát heap).
@@ -176,6 +282,47 @@ pub fn build_udp_reply(orig: &[u8], ps: &Parsed, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Kiểm tra nhanh xem truy vấn DNS có phải tên miền nội bộ/LAN/reverse không (0 cấp phát heap).
+/// Nếu đúng thì bỏ qua DoH, cho đi thẳng tới router cục bộ để không hỏng máy in, NAS hay mạng công ty.
+pub fn is_local_dns_query(q: &[u8]) -> bool {
+    if q.len() < 13 || be16(q, 4) == 0 {
+        return false;
+    }
+    let mut i = 12usize;
+    let mut labels = 0usize;
+    let mut last: &[u8] = &[];
+    while i < q.len() {
+        let len = q[i] as usize;
+        if len == 0 {
+            break;
+        }
+        if len >= 64 || i + 1 + len > q.len() {
+            return false;
+        }
+        last = &q[i + 1..i + 1 + len];
+        labels += 1;
+        i += 1 + len;
+    }
+    if labels == 0 {
+        return false;
+    }
+    if labels == 1 {
+        return true; // Tên máy LAN không có dấu chấm (vd. DESKTOP-ABC, router, nas)
+    }
+    const LOCAL_TLDS: &[&[u8]] = &[
+        b"local",
+        b"lan",
+        b"home",
+        b"arpa",
+        b"internal",
+        b"localhost",
+        b"localdomain",
+        b"intranet",
+        b"corp",
+    ];
+    LOCAL_TLDS.iter().any(|t| last.eq_ignore_ascii_case(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,12 +337,23 @@ mod tests {
         put16(&mut p, 20, 50000);
         put16(&mut p, 22, 443);
         put32(&mut p, 24, 1000);
+        put32(&mut p, 28, 70000);
         p[32] = 0x50;
-        p[33] = 0x18;
+        p[33] = TCP_PSH | TCP_ACK;
         p.extend_from_slice(payload);
         let t = p.len() as u16;
         put16(&mut p, 2, t);
         p
+    }
+
+    fn dns_query(name: &str) -> Vec<u8> {
+        let mut q = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        for part in name.split('.') {
+            q.push(part.len() as u8);
+            q.extend_from_slice(part.as_bytes());
+        }
+        q.extend_from_slice(&[0, 0, 1, 0, 1]);
+        q
     }
 
     #[test]
@@ -217,6 +375,33 @@ mod tests {
         let mut joined = pa.payload(&a).to_vec();
         joined.extend_from_slice(pb.payload(&b));
         assert_eq!(joined, fake);
+    }
+
+    #[test]
+    fn fake_md5sig_and_badack() {
+        let fake = crate::tls::build_fake_client_hello("www.w3.org");
+        let pkt = v4_tcp(&fake);
+        let ps = parse(&pkt).unwrap();
+        let mut out = Vec::new();
+        write_tcp_fake(&mut out, &pkt, &ps, &fake, 1000, 4000, true, 1);
+        let pf = parse(&out).unwrap();
+        assert_eq!(pf.payload_off - pf.l4_off, 40);
+        assert_eq!(out[pf.l4_off + 20], 19);
+        assert_eq!(out[pf.l4_off + 21], 18);
+        assert_eq!(pf.tcp_seq(&out), 1000);
+        assert_eq!(pf.tcp_ack(&out), 4000);
+        assert_eq!(pf.payload(&out), &fake[..]);
+        assert_eq!(be16(&out, 2) as usize, out.len());
+    }
+
+    #[test]
+    fn local_dns_detection() {
+        assert!(is_local_dns_query(&dns_query("DESKTOP-ABC")));
+        assert!(is_local_dns_query(&dns_query("printer.local")));
+        assert!(is_local_dns_query(&dns_query("nas.HOME")));
+        assert!(is_local_dns_query(&dns_query("1.1.168.192.in-addr.arpa")));
+        assert!(!is_local_dns_query(&dns_query("store.steampowered.com")));
+        assert!(!is_local_dns_query(&dns_query("discord.com")));
     }
 
     #[test]

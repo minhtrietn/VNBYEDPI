@@ -34,8 +34,8 @@ pub struct Snapshot {
     pub uptime_secs: u64,
     pub applied: Option<Config>,
     pub error: Option<String>,
-    /// [tls, http, dns_ok, dns_cached, dns_fail, quic]
-    pub stats: [u64; 6],
+    /// [tls, http, dns_ok, dns_cached, dns_fail, quic, rst_dropped]
+    pub stats: [u64; 7],
     pub log_seq: u64,
     pub logs: Option<Vec<String>>,
     pub test: TestState,
@@ -49,6 +49,7 @@ pub enum Req {
     Start(Config),
     Stop,
     StartTest(Config),
+    StopTest,
     ClearLog,
     SetError(Option<String>),
     Log(String),
@@ -100,6 +101,7 @@ fn snapshot(core: &Core, test: &Mutex<TestState>, since_log: u64, include_cfg: b
         s.dns_cached.load(Ordering::Relaxed),
         s.dns_fail.load(Ordering::Relaxed),
         s.quic.load(Ordering::Relaxed),
+        s.rst_dropped.load(Ordering::Relaxed),
     ];
     let log_seq = core.shared.log_seq.load(Ordering::Relaxed);
     let logs = if log_seq != since_log {
@@ -232,6 +234,9 @@ pub fn spawn_or_focus_gui(core: Arc<Core>, test: Arc<Mutex<TestState>>) {
                         core.set_config(cfg.clone());
                         core.stop();
                         tester::spawn(cfg, core.clone(), test.clone());
+                    }
+                    Req::StopTest => {
+                        tester::cancel();
                     }
                     Req::ClearLog => {
                         core.shared.clear_log();

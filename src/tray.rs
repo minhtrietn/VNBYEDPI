@@ -167,7 +167,7 @@ fn base_nid() -> NOTIFYICONDATAW {
 
 fn status_tip(on: bool) -> &'static str {
     if on {
-        "VNBYEDPI – Đang bảo vệ"
+        "VNBYEDPI – Đang bật"
     } else {
         "VNBYEDPI – Đang tắt"
     }
@@ -249,7 +249,7 @@ fn show_menu(hwnd: HWND) {
             return;
         }
         let open = wide("Mở VNBYEDPI");
-        let toggle = wide(if RUNNING.load(Ordering::Relaxed) { "Tắt bảo vệ" } else { "Bật bảo vệ" });
+        let toggle = wide(if RUNNING.load(Ordering::Relaxed) { "Tắt" } else { "Bật" });
         let quit_s = wide("Thoát");
         AppendMenuW(menu, MF_STRING, ID_OPEN, open.as_ptr());
         AppendMenuW(menu, MF_STRING, ID_TOGGLE, toggle.as_ptr());
@@ -308,6 +308,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             remove();
         }
         return 0;
+    }
+    if msg == WM_POWERBROADCAST && wp as u32 == PBT_APMRESUMEAUTOMATIC {
+        if let Some(core) = CORE.get().cloned() {
+            let _ = std::thread::Builder::new()
+                .name("vnbyedpi-resume".into())
+                .stack_size(256 * 1024)
+                .spawn(move || core.on_system_resume());
+        }
+        return 1;
     }
     let tb = MSG_TASKBAR_CREATED.load(Ordering::Relaxed);
     if tb != 0 && msg == tb {

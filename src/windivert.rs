@@ -1,13 +1,19 @@
 //! Bindings tối giản cho WinDivert 2.2 (nạp động WinDivert.dll cạnh file exe).
 
 use libloading::Library;
-use std::ffi::{c_void, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::path::PathBuf;
+use std::ptr::{null, null_mut};
 use std::sync::Arc;
 
 pub const LAYER_NETWORK: i32 = 0;
 pub const SHUTDOWN_RECV: i32 = 1;
 const INVALID_HANDLE: isize = -1;
+
+// WinDivert queue parameters
+const PARAM_QUEUE_LENGTH: i32 = 0;
+const PARAM_QUEUE_TIME: i32 = 1;
+const PARAM_QUEUE_SIZE: i32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -26,6 +32,11 @@ impl Default for Address {
 
 impl Address {
     const OUTBOUND: u32 = 1 << 17;
+    #[inline]
+    pub fn is_outbound(&self) -> bool {
+        (self.bits & Self::OUTBOUND) != 0
+    }
+    #[inline]
     pub fn set_outbound(&mut self, v: bool) {
         if v {
             self.bits |= Self::OUTBOUND
@@ -40,7 +51,9 @@ type RecvFn = unsafe extern "C" fn(isize, *mut c_void, u32, *mut u32, *mut Addre
 type SendFn = unsafe extern "C" fn(isize, *const c_void, u32, *mut u32, *const Address) -> i32;
 type ShutdownFn = unsafe extern "C" fn(isize, i32) -> i32;
 type CloseFn = unsafe extern "C" fn(isize) -> i32;
+type SetParamFn = unsafe extern "C" fn(isize, i32, u64) -> i32;
 type CalcFn = unsafe extern "C" fn(*mut c_void, u32, *mut Address, u64) -> i32;
+type CompileFilterFn = unsafe extern "C" fn(*const c_char, i32, *mut c_char, u32, *mut *const c_char, *mut u32) -> i32;
 
 pub struct Api {
     _lib: Library,
@@ -49,7 +62,9 @@ pub struct Api {
     send: SendFn,
     shutdown: ShutdownFn,
     close: CloseFn,
+    set_param: Option<SetParamFn>,
     calc: CalcFn,
+    compile_filter: Option<CompileFilterFn>,
 }
 
 impl Api {
@@ -58,12 +73,15 @@ impl Api {
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| PathBuf::from("."));
-        let dll = dir.join("WinDivert.dll");
+        Self::load_from(&dir.join("WinDivert.dll"))
+    }
+
+    pub fn load_from(dll: &std::path::Path) -> Result<Arc<Api>, String> {
         if !dll.exists() {
             return Err(format!("Không tìm thấy {} (cần đặt WinDivert.dll và WinDivert64.sys cạnh file exe)", dll.display()));
         }
         unsafe {
-            let lib = Library::new(&dll).map_err(|e| format!("Không nạp được WinDivert.dll: {e}"))?;
+            let lib = Library::new(dll).map_err(|e| format!("Không nạp được WinDivert.dll: {e}"))?;
             macro_rules! sym {
                 ($name:literal, $t:ty) => {
                     *lib.get::<$t>($name).map_err(|e| format!("WinDivert.dll thiếu hàm: {e}"))?
@@ -74,14 +92,36 @@ impl Api {
             let send = sym!(b"WinDivertSend\0", SendFn);
             let shutdown = sym!(b"WinDivertShutdown\0", ShutdownFn);
             let close = sym!(b"WinDivertClose\0", CloseFn);
+            let set_param = lib.get::<SetParamFn>(b"WinDivertSetParam\0").ok().map(|s| *s);
             let calc = sym!(b"WinDivertHelperCalcChecksums\0", CalcFn);
-            Ok(Arc::new(Api { _lib: lib, open, recv, send, shutdown, close, calc }))
+            let compile_filter = lib.get::<CompileFilterFn>(b"WinDivertHelperCompileFilter\0").ok().map(|s| *s);
+            Ok(Arc::new(Api { _lib: lib, open, recv, send, shutdown, close, set_param, calc, compile_filter }))
         }
     }
 
     pub fn calc_checksums(&self, pkt: &mut [u8], addr: &mut Address) {
         unsafe {
             (self.calc)(pkt.as_mut_ptr() as *mut c_void, pkt.len() as u32, addr as *mut Address, 0);
+        }
+    }
+
+    /// Kiểm tra cú pháp chuỗi lọc bằng WinDivert.dll (không cần quyền Admin).
+    #[allow(dead_code)]
+    pub fn check_filter(&self, filter: &str) -> Result<(), String> {
+        let Some(f_fn) = self.compile_filter else { return Ok(()) };
+        let c = CString::new(filter).map_err(|_| "filter chứa byte NUL".to_string())?;
+        let mut err_str: *const c_char = null();
+        let mut err_pos: u32 = 0;
+        let ok = unsafe { f_fn(c.as_ptr(), LAYER_NETWORK, null_mut(), 0, &mut err_str, &mut err_pos) };
+        if ok != 0 {
+            Ok(())
+        } else {
+            let msg = if err_str.is_null() {
+                "filter error".to_string()
+            } else {
+                unsafe { std::ffi::CStr::from_ptr(err_str).to_string_lossy().into_owned() }
+            };
+            Err(format!("{msg} tại vị trí {err_pos}"))
         }
     }
 }
@@ -115,11 +155,15 @@ impl Handle {
             let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
             return Err(explain(code));
         }
+        // Tăng dung lượng hàng đợi kernel để không rớt gói khi mở nhiều tab/tải game đồng thời
+        if let Some(sp) = api.set_param {
+            unsafe {
+                sp(h, PARAM_QUEUE_LENGTH, 8192);
+                sp(h, PARAM_QUEUE_TIME, 2000);
+                sp(h, PARAM_QUEUE_SIZE, 8 * 1024 * 1024);
+            }
+        }
         Ok(Handle { api, h })
-    }
-
-    pub fn api(&self) -> &Api {
-        &self.api
     }
 
     /// Trả về số byte nhận được, hoặc mã lỗi Windows.

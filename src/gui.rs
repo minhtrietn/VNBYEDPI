@@ -2,7 +2,7 @@
 //! Chủ đề nền tối Obsidian kết hợp Đỏ thẫm & Vàng sao (VN + ByeDPI), dễ nhìn và tối ưu bố cục.
 //! Khi bấm X để thu gọn xuống khay, tiến trình này thoát hẳn → trả 100% RAM/GPU cho hệ thống.
 
-use crate::config::{presets, Config, CUSTOM_INDEX, DOH_SERVERS};
+use crate::config::{presets, Config, CUSTOM_INDEX, DOH_SERVERS, URLS_DISCORD, URLS_STEAM, URLS_STEAM_DISCORD};
 use crate::engine::strategy_name;
 use crate::ipc::{Client, Req, Snapshot};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, RichText, Rounding, Stroke, TextStyle};
@@ -296,7 +296,7 @@ impl App {
                         .rounding(Rounding::same(5.0))
                         .inner_margin(egui::Margin::symmetric(6.0, 1.5))
                         .show(ui, |ui| {
-                            ui.label(RichText::new("v1.1").color(MUTED).size(11.0));
+                            ui.label(RichText::new("v1.2").color(MUTED).size(11.0));
                         });
                 });
                 ui.label(RichText::new("Vượt chặn DPI cho Windows").color(MUTED).size(13.0));
@@ -304,17 +304,17 @@ impl App {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let btn = if running {
-                    egui::Button::new(bold("TẮT BẢO VỆ", 14.5).color(CRIMSON_TEXT))
+                    egui::Button::new(bold("TẮT", 15.5).color(CRIMSON_TEXT))
                         .fill(CRIMSON_SOFT)
                         .stroke(Stroke::new(1.2_f32, CRIMSON))
                         .rounding(Rounding::same(9.0))
                 } else {
-                    egui::Button::new(bold("BẬT BẢO VỆ", 15.0).color(Color32::WHITE))
+                    egui::Button::new(bold("BẬT", 16.0).color(Color32::WHITE))
                         .fill(CRIMSON)
                         .stroke(Stroke::new(1.0_f32, CRIMSON_BRIGHT))
                         .rounding(Rounding::same(9.0))
                 };
-                if ui.add_enabled(!testing, btn.min_size(egui::vec2(132.0, 40.0))).clicked() {
+                if ui.add_enabled(!testing, btn.min_size(egui::vec2(104.0, 40.0))).clicked() {
                     if running {
                         self.stop();
                     } else {
@@ -324,7 +324,7 @@ impl App {
 
                 ui.add_space(10.0);
                 let (pill_bg, pill_bd, dot_col, label) = if running {
-                    (GREEN_SOFT, GREEN_BORDER, GREEN, "Đang bảo vệ")
+                    (GREEN_SOFT, GREEN_BORDER, GREEN, "Đang bật")
                 } else {
                     (Color32::from_rgb(31, 34, 45), CARD_BORDER, DIM, "Đang tắt")
                 };
@@ -406,7 +406,7 @@ impl App {
         self.pending_apply_banner(ui);
 
         // Hàng 4 ô thống kê cân đối
-        let [tls, http, dns_ok, dns_cached, dns_fail, quic] = self.snap.stats;
+        let [tls, http, dns_ok, dns_cached, dns_fail, quic, rst] = self.snap.stats;
         let up = self.snap.uptime_secs;
         let up_txt = format!("{:02}:{:02}:{:02}", up / 3600, (up / 60) % 60, up % 60);
         let dns_sub = if dns_fail > 0 {
@@ -426,10 +426,10 @@ impl App {
             stat_tile(&mut cols[2], "DNS AN TOÀN", &dns_ok.to_string(), TEXT, &dns_sub);
             stat_tile(
                 &mut cols[3],
-                "HTTP / QUIC",
-                &format!("{http} / {quic}"),
+                "HTTP / QUIC / RST",
+                &format!("{http} / {quic} / {rst}"),
                 TEXT,
-                "cổng 80 · chặn HTTP3",
+                "cổng 80 · HTTP3 · RST giả",
             );
         });
 
@@ -452,13 +452,13 @@ impl App {
             ui.add_space(2.0);
             let ps = presets();
             egui::ComboBox::new("preset", "")
-                .width(370.0)
+                .width(420.0)
                 .selected_text(strategy_name(&self.cfg))
                 .show_ui(ui, |ui| {
                     for (i, p) in ps.iter().enumerate() {
                         ui.selectable_value(&mut self.cfg.preset, i, p.name);
                     }
-                    ui.selectable_value(&mut self.cfg.preset, CUSTOM_INDEX, "6. Tự thiết lập (Nâng cao)");
+                    ui.selectable_value(&mut self.cfg.preset, CUSTOM_INDEX, "7. Tự thiết lập (Nâng cao)");
                 });
             let desc = if self.cfg.preset >= CUSTOM_INDEX {
                 "Đang dùng các thông số chi tiết ở mục Nâng cao."
@@ -527,10 +527,25 @@ impl App {
     fn test_tab(&mut self, ui: &mut egui::Ui) {
         let t = self.snap.test.clone();
         card(ui, |ui| {
-            section_title(ui, "Tự tìm chế độ phù hợp với mạng của bạn");
+            ui.horizontal(|ui| {
+                section_title(ui, "Tự tìm chế độ phù hợp với mạng của bạn");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(!t.running, |ui| {
+                        if ui.button("Steam + Discord").clicked() {
+                            self.cfg.test_urls = URLS_STEAM_DISCORD.into();
+                        }
+                        if ui.button("Discord").clicked() {
+                            self.cfg.test_urls = URLS_DISCORD.into();
+                        }
+                        if ui.button("Steam").clicked() {
+                            self.cfg.test_urls = URLS_STEAM.into();
+                        }
+                    });
+                });
+            });
             ui.label(
                 RichText::new(
-                    "VNBYEDPI sẽ thử lần lượt từng chế độ với các trang bên dưới (mất khoảng 30–90 giây) rồi chọn chế độ mở nhanh và ổn định nhất.",
+                    "VNBYEDPI sẽ thử song song từng chế độ với các trang bên dưới (khoảng 15–30 giây) rồi chọn chế độ mở nhanh và ổn định nhất.",
                 )
                 .color(MUTED)
                 .size(13.0),
@@ -554,6 +569,13 @@ impl App {
                     let _ = self.call(Req::StartTest(c));
                 }
                 if t.running {
+                    let stop_btn = egui::Button::new(bold("Dừng", 13.5).color(CRIMSON_TEXT))
+                        .fill(CRIMSON_SOFT)
+                        .stroke(Stroke::new(1.0_f32, CRIMSON))
+                        .rounding(Rounding::same(8.0));
+                    if ui.add(stop_btn.min_size(egui::vec2(72.0, 34.0))).clicked() {
+                        let _ = self.call(Req::StopTest);
+                    }
                     ui.spinner();
                 }
                 ui.label(RichText::new(&t.progress).color(GOLD).size(13.5));
@@ -614,48 +636,57 @@ impl App {
         self.pending_apply_banner(ui);
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                section_title(ui, "Danh sách trang web áp dụng riêng");
+                let mode_btn = |ui: &mut egui::Ui, active: bool, label: &str| {
+                    let b = if active {
+                        egui::Button::new(bold(label, 13.5).color(Color32::WHITE))
+                            .fill(CRIMSON_SOFT)
+                            .stroke(Stroke::new(1.0_f32, CRIMSON))
+                            .rounding(Rounding::same(8.0))
+                    } else {
+                        egui::Button::new(RichText::new(label).color(MUTED).size(13.5))
+                            .fill(Color32::from_rgb(31, 35, 47))
+                            .stroke(Stroke::new(1.0_f32, CARD_BORDER))
+                            .rounding(Rounding::same(8.0))
+                    };
+                    ui.add(b.min_size(egui::vec2(0.0, 30.0))).clicked()
+                };
+                if mode_btn(ui, !self.cfg.only_listed, "Mọi trang (trừ ngoại lệ)") {
+                    self.cfg.only_listed = false;
+                }
+                if mode_btn(ui, self.cfg.only_listed, "Chỉ danh sách riêng") {
+                    self.cfg.only_listed = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{} trang", self.cfg.host_count())).color(MUTED).size(13.0));
-                    if ui.button("Khôi phục mặc định (Steam, Discord)").clicked() {
-                        self.cfg.hostlist = crate::config::DEFAULT_HOSTS.into();
+                    if self.cfg.only_listed {
+                        ui.label(RichText::new(format!("{} trang", self.cfg.host_count())).color(MUTED).size(13.0));
+                        if ui.button("Khôi phục mặc định (Steam, Discord)").clicked() {
+                            self.cfg.hostlist = crate::config::DEFAULT_HOSTS.into();
+                        }
+                    } else {
+                        ui.label(RichText::new(format!("{} ngoại lệ", self.cfg.exclude_count())).color(MUTED).size(13.0));
+                        if ui.button("Khôi phục mặc định (Ngân hàng, .gov.vn)").clicked() {
+                            self.cfg.exclude_list = crate::config::DEFAULT_EXCLUDES.into();
+                        }
                     }
                 });
             });
-            ui.add_space(2.0);
-            if self.cfg.only_listed {
-                banner(ui, GREEN_SOFT, GREEN_BORDER, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("● Đang chỉ vượt chặn cho các trang trong danh sách bên dưới.").color(GREEN).size(13.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Đổi sang áp dụng tất cả").clicked() {
-                                self.cfg.only_listed = false;
-                            }
-                        });
-                    });
-                });
+            ui.add_space(4.0);
+            let help = if self.cfg.only_listed {
+                "Chỉ vượt chặn cho các tên miền dưới đây (mỗi dòng 1 địa chỉ, tự khớp tên miền con, # là ghi chú)."
             } else {
-                banner(ui, Color32::from_rgb(31, 35, 47), CARD_BORDER, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Hiện đang áp dụng cho mọi trang web.").color(MUTED).size(13.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Chỉ áp dụng cho danh sách này").clicked() {
-                                self.cfg.only_listed = true;
-                            }
-                        });
-                    });
-                });
-            }
-            ui.label(
-                RichText::new("Mỗi dòng 1 địa chỉ (tự khớp cả tên miền con). Dòng bắt đầu bằng # là ghi chú.")
-                    .color(DIM)
-                    .size(12.5),
-            );
+                "Bỏ qua không can thiệp vào các tên miền dưới đây để tránh lỗi ngân hàng, cổng dịch vụ công hoặc trang nội bộ (# là ghi chú)."
+            };
+            ui.label(RichText::new(help).color(MUTED).size(12.5));
+            let target_list = if self.cfg.only_listed {
+                &mut self.cfg.hostlist
+            } else {
+                &mut self.cfg.exclude_list
+            };
             egui::ScrollArea::vertical().max_height((ui.available_height() - 8.0).max(200.0)).show(ui, |ui| {
                 ui.add(
-                    egui::TextEdit::multiline(&mut self.cfg.hostlist)
+                    egui::TextEdit::multiline(target_list)
                         .desired_width(f32::INFINITY)
-                        .desired_rows(16)
+                        .desired_rows(15)
                         .code_editor(),
                 );
             });
@@ -714,6 +745,7 @@ impl App {
                         ui.add(egui::Slider::new(&mut c.sni_cuts, 1..=4));
                     });
                     ui.checkbox(&mut c.disorder, "Đảo ngược thứ tự mảnh gửi (disorder)");
+                    ui.checkbox(&mut c.anti_rst, "Chặn gói ngắt kết nối giả từ nhà mạng (Anti-RST)");
                 });
 
                 ui.add_space(6.0);
@@ -728,7 +760,7 @@ impl App {
 
             // Cột phải: Gói mồi
             card(&mut cols[1], |ui| {
-                ui.set_min_height(312.0);
+                ui.set_min_height(340.0);
                 section_title(ui, "Gói mồi đánh lừa bộ lọc (Fake)");
                 ui.add_space(4.0);
                 ui.checkbox(&mut c.fake, "Gửi gói mồi giả trước gói thật");
@@ -736,18 +768,28 @@ impl App {
                     ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(120.0);
                     ui.label(RichText::new("Số gói mồi:").color(MUTED).size(13.0));
                     ui.add(egui::Slider::new(&mut c.fake_count, 1..=5));
-                    ui.label(RichText::new("Tầm sống TTL (0 = mặc định):").color(MUTED).size(13.0));
-                    ui.add(egui::Slider::new(&mut c.fake_ttl, 0..=20));
+
+                    ui.checkbox(&mut c.auto_ttl, "Tự động tính TTL theo máy chủ (Auto-TTL)");
+                    if c.auto_ttl {
+                        ui.label(RichText::new("Độ lệch Auto-TTL (trừ trước máy chủ):").color(MUTED).size(13.0));
+                        ui.add(egui::Slider::new(&mut c.auto_ttl_delta, 1..=5));
+                    } else {
+                        ui.label(RichText::new("Tầm sống TTL thủ công (0 = mặc định):").color(MUTED).size(13.0));
+                        ui.add(egui::Slider::new(&mut c.fake_ttl, 0..=20));
+                    }
+
                     ui.add_space(2.0);
-                    ui.checkbox(&mut c.fake_badsum, "Sai mã kiểm tra (checksum)");
-                    ui.checkbox(&mut c.fake_badseq, "Sai số thứ tự TCP (badseq)");
+                    ui.checkbox(&mut c.fake_md5sig, "Gắn chữ ký TCP MD5 (vượt router lọc checksum)");
+                    ui.checkbox(&mut c.fake_badack, "Sai số xác nhận TCP (BadAck)");
+                    ui.checkbox(&mut c.fake_badsum, "Sai mã kiểm tra (Checksum)");
+                    ui.checkbox(&mut c.fake_badseq, "Sai số thứ tự TCP (BadSeq)");
                     ui.add_space(2.0);
                     ui.label(RichText::new("Tên miền ngụy trang:").color(MUTED).size(13.0));
                     ui.add(egui::TextEdit::singleline(&mut c.fake_sni).desired_width(f32::INFINITY));
-                    if !c.fake_badsum && !c.fake_badseq && c.fake_ttl == 0 {
+                    if !c.fake_badsum && !c.fake_badseq && !c.fake_badack && !c.fake_md5sig && !c.auto_ttl && c.fake_ttl == 0 {
                         ui.add_space(2.0);
                         ui.label(
-                            RichText::new("Lưu ý: cần ít nhất 1 trong 3 (TTL / checksum / seq), app sẽ tự bật badseq.")
+                            RichText::new("Cần ít nhất 1 cơ chế tránh máy chủ thật — app sẽ tự bật BadSeq.")
                                 .color(GOLD)
                                 .size(12.0),
                         );
