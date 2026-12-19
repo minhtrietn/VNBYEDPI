@@ -2,6 +2,8 @@
 
 Phần mềm vượt chặn DPI cho Windows viết bằng Rust (egui + WinDivert), không cần VPN.
 
+![preview](https://github.com/minhtrietn/VNBYEDPI/blob/main/dist/preview.png)
+
 ## Tải về
 Vào trang [**Releases**](../../releases/latest) → tải `VNBYEDPI-windows-x64.zip` → giải nén ra một thư mục.
 Gói đã có sẵn `VNBYEDPI.exe`, `WinDivert.dll`, `WinDivert64.sys`.
