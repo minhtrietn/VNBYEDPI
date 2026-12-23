@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/bg_input" />
+    <item
+        android:drawable="@drawable/ic_chevron_down"
+        android:end="10dp"
+        android:gravity="end|center_vertical" />
+</layer-list>

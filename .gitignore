@@ -5,8 +5,17 @@
 vnbyedpi.json
 xuyendpi.json
 
+# Android build artifacts
+/android/.gradle
+/android/.idea
+/android/local.properties
+/android/build
+/android/app/build
+/android/*.iml
+
 # File chạy được phát hành qua GitHub Releases, không lưu trong mã nguồn
 dist/*.exe
 dist/*.dll
 dist/*.sys
 dist/*.json
+dist/*.apk

@@ -1,12 +1,13 @@
 # VNBYEDPI
 
-Phần mềm vượt chặn DPI cho Windows viết bằng Rust (egui + WinDivert), không cần VPN.
+Phần mềm vượt chặn DPI không cần VPN cho **Windows** (Rust + egui + WinDivert) và **Android** (Kotlin, không cần root).
 
 ![preview](https://github.com/minhtrietn/VNBYEDPI/blob/main/dist/preview.png)
 
 ## Tải về
-Vào trang [**Releases**](../../releases/latest) → tải `VNBYEDPI-windows-x64.zip` → giải nén ra một thư mục.
-Gói đã có sẵn `VNBYEDPI.exe`, `WinDivert.dll`, `WinDivert64.sys`.
+Vào trang [**Releases**](../../releases/latest):
+- **Windows**: tải `VNBYEDPI-windows-x64.zip` → giải nén ra một thư mục (đã có sẵn `VNBYEDPI.exe`, `WinDivert.dll`, `WinDivert64.sys`).
+- **Android** (8.0+ / không cần root): tải `VNBYEDPI-android.apk` → cài đặt trực tiếp trên điện thoại.
 
 > Windows Defender hay báo WinDivert là "HackTool" (GoodbyeDPI / zapret cũng bị). Thêm thư mục giải nén vào
 > *Windows Security → Virus & threat protection → Manage settings → Exclusions* trước khi giải nén.
@@ -45,11 +46,26 @@ Gói đã có sẵn `VNBYEDPI.exe`, `WinDivert.dll`, `WinDivert64.sys`.
 - **Mã 654**: đang chạy GoodbyeDPI/zapret bản WinDivert khác → tắt chúng, khởi động lại máy.
 - Vẫn không vào được: chạy **Dò tự động** để thử chế độ 4 (MD5Sig), 5 hoặc 6; bật *Chặn QUIC / HTTP3* hoặc đổi máy chủ DNS.
 
+## Bản Android (`android/`)
+- **Không cần root**: chạy qua **VPN cục bộ** (`VpnService`, xử lý trực tiếp trên máy, không qua máy chủ ngoài) hoặc **Proxy SOCKS5** (`127.0.0.1:1080`) khi muốn giữ nguyên khe VPN hệ thống.
+- **Kỹ thuật vượt chặn & tự thích ứng cho Wi-Fi / 4G / 5G**: Chia khung bản ghi TLS (`TLS Record Split` cắt giữa SNI, gom đủ ClientHello dài Post-Quantum > 1380B), chia gói TCP kèm Window Scale (RFC 7323) & tự gửi lại gói mất, đảo thứ tự mảnh (`Disorder`), chèn byte khẩn cấp `OOB`, gói mồi TTL thấp (`sendfile` trên Android 10+), chỉnh header HTTP cổng 80, chặn QUIC Initial chọn lọc, mã hóa DNS (DoH) 6 máy chủ tự vượt lỗi DNSSEC + bỏ qua mạng LAN, và **tự thích ứng trong suốt** khi gặp máy chủ/WAF từ chối tách khung.
+- **Chọn từng ứng dụng (Split Tunneling)**: loại trừ sẵn nhóm ứng dụng kén VPN (ngân hàng, ví điện tử, VNeID, app truyện/game...) kèm nút chọn nhanh 1 chạm, hoặc chỉ áp dụng riêng cho Steam / Discord / trình duyệt.
+- **Dò tự động song song**: thử cả 6 chế độ trên mạng Wi-Fi / 4G hiện tại rồi đề xuất chế độ nhanh & ổn định nhất.
+- **Tiện ích hệ thống**: Ô bật/tắt nhanh trên thanh thông báo (Quick Settings Tile), nút **Tắt** ngay trên thông báo, tự làm mới DNS khi đổi Wi-Fi ↔ 4G/5G, tự bật khi khởi động lại máy.
+
 ## Build từ mã nguồn
+**Windows:**
 ```
 cargo build --release
 ```
 File ra: `target/release/vnbyedpi.exe`. Đặt cạnh `WinDivert.dll` + `WinDivert64.sys` (chạy `dist/tai_windivert.ps1`).
+
+**Android** (JDK 21 + Android SDK):
+```
+cd android
+./gradlew assembleRelease
+```
+File ra: `android/app/build/outputs/apk/release/app-release.apk`.
 
 ## Giấy phép
 Mã nguồn VNBYEDPI: [MIT](LICENSE). WinDivert (tải riêng / đóng gói trong bản Release) thuộc [basil00/WinDivert](https://github.com/basil00/WinDivert), giấy phép LGPLv3 / GPLv2.
